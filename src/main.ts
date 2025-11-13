@@ -1,207 +1,224 @@
-import './style.css'
-import {
-  Mesh,
-  Color,
-  MeshStandardMaterial,
-  BufferGeometry,
-  Raycaster,
-  Scene,
-  SpotLight,
-  PerspectiveCamera,
-  WebGLRenderer,
-  VSMShadowMap,
-  BoxGeometry,
-  CylinderGeometry,
-  TetrahedronGeometry,
-  PlaneGeometry,
-  Vector2,
-  Clock,
-  MeshPhongMaterial,
-  Vector3,
-  MathUtils,
-} from 'three'
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import * as THREE from 'three'
 import Stats from 'three/addons/libs/stats.module.js'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { GUI } from 'lil-gui'
+import * as CANNON from 'cannon-es'
 
-function lerp(from: number, to: number, speed: number) {
-  const amount = (1 - speed) * from + speed * to
-  return Math.abs(from - to) < 0.001 ? to : amount
-}
+const scene = new THREE.Scene()
+scene.add(new THREE.AxesHelper(5))
 
-class Pickable extends Mesh {
-  hovered = false
-  clicked = false
-  colorTo: Color
-  defaultColor: Color
-  geometry: BufferGeometry
-  material: MeshStandardMaterial
-  v = new Vector3()
+const light1 = new THREE.SpotLight(0xffffff, 100)
+light1.position.set(2.5, 5, 5)
+light1.angle = Math.PI / 4
+light1.penumbra = 0.5
+light1.castShadow = true
+light1.shadow.mapSize.width = 1024
+light1.shadow.mapSize.height = 1024
+light1.shadow.camera.near = 0.5
+light1.shadow.camera.far = 20
+scene.add(light1)
 
-  constructor(geometry: BufferGeometry, material: MeshStandardMaterial, colorTo: Color) {
-    super()
-    this.geometry = geometry
-    this.material = material
-    this.colorTo = colorTo
-    this.defaultColor = material.color.clone()
-    this.castShadow = true
-  }
+const light2 = new THREE.SpotLight(0xffffff, 100)
+light2.position.set(-2.5, 5, 5)
+light2.angle = Math.PI / 4
+light2.penumbra = 0.5
+light2.castShadow = true
+light2.shadow.mapSize.width = 1024
+light2.shadow.mapSize.height = 1024
+light2.shadow.camera.near = 0.5
+light2.shadow.camera.far = 20
+scene.add(light2)
 
-  update(delta: number) {
-    this.rotation.x += delta / 2
-    this.rotation.y += delta / 2
-
-    this.clicked ? (this.position.y = MathUtils.lerp(this.position.y, 1, delta * 5)) : (this.position.y = MathUtils.lerp(this.position.y, 0, delta * 5))
-
-    console.log(this.position.y)
-
-    this.clicked
-      ? (this.position.y = lerp(this.position.y, 1, delta * 5))
-      : (this.position.y = lerp(this.position.y, 0, delta * 5))
-
-    this.hovered
-      ? this.material.color.lerp(this.colorTo, delta * 10)
-      : this.material.color.lerp(this.defaultColor, delta * 10)
-
-    this.clicked
-      ? this.scale.set(
-          MathUtils.lerp(this.scale.x, 1.5, delta * 5),
-          MathUtils.lerp(this.scale.y, 1.5, delta * 5),
-          MathUtils.lerp(this.scale.z, 1.5, delta * 5)
-        )
-      : this.scale.set(
-          MathUtils.lerp(this.scale.x, 1.0, delta),
-          MathUtils.lerp(this.scale.y, 1.0, delta),
-          MathUtils.lerp(this.scale.z, 1.0, delta)
-        )
-
-    this.clicked
-      ? this.scale.set(
-          lerp(this.scale.x, 1.5, delta * 5),
-          lerp(this.scale.y, 1.5, delta * 5),
-          lerp(this.scale.z, 1.5, delta * 5)
-        )
-      : this.scale.set(
-          lerp(this.scale.x, 1.0, delta),
-          lerp(this.scale.y, 1.0, delta),
-          lerp(this.scale.z, 1.0, delta)
-        )
-
-    this.clicked ? this.v.set(1.5, 1.5, 1.5) : this.v.set(1.0, 1.0, 1.0)
-    this.scale.lerp(this.v, delta * 5)
-  }
-}
-
-const scene = new Scene()
-
-const spotLight = new SpotLight(0xffffff, 500)
-spotLight.position.set(5, 5, 5)
-spotLight.angle = 0.3
-spotLight.penumbra = 0.5
-spotLight.castShadow = true
-spotLight.shadow.radius = 20
-spotLight.shadow.blurSamples = 20
-spotLight.shadow.camera.far = 20
-scene.add(spotLight)
-
-const camera = new PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100)
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000)
 camera.position.set(0, 2, 4)
 
-const renderer = new WebGLRenderer({ antialias: true })
+const renderer = new THREE.WebGLRenderer()
 renderer.setSize(window.innerWidth, window.innerHeight)
 renderer.shadowMap.enabled = true
-renderer.shadowMap.type = VSMShadowMap
 document.body.appendChild(renderer.domElement)
-
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight
-  camera.updateProjectionMatrix()
-  renderer.setSize(window.innerWidth, window.innerHeight)
-})
 
 const controls = new OrbitControls(camera, renderer.domElement)
 controls.enableDamping = true
-controls.maxPolarAngle = Math.PI / 2 + Math.PI / 16 // ~ 100 degrees
+controls.target.y = 0.5
 
-const raycaster = new Raycaster()
-const pickables: Pickable[] = [] // used in the raycaster intersects methods
-let intersects
-const mouse = new Vector2()
+const world = new CANNON.World()
+world.gravity.set(0, -9.82, 0)
+world.broadphase = new CANNON.NaiveBroadphase();
+(world.solver as CANNON.GSSolver).iterations = 10
+world.allowSleep = true
 
-renderer.domElement.addEventListener('pointerdown', (e) => {
-  mouse.set((e.clientX / renderer.domElement.clientWidth) * 2 - 1, -(e.clientY / renderer.domElement.clientHeight) * 2 + 1)
+const normalMaterial = new THREE.MeshNormalMaterial()
+const phongMaterial = new THREE.MeshPhongMaterial()
 
-  raycaster.setFromCamera(mouse, camera)
+const cubeGeometry = new THREE.BoxGeometry(1, 1, 1)
+const cubeMesh = new THREE.Mesh(cubeGeometry, normalMaterial)
+cubeMesh.position.x = -3
+cubeMesh.position.y = 3
+cubeMesh.castShadow = true
+scene.add(cubeMesh)
+const cubeShape = new CANNON.Box(new CANNON.Vec3(0.5, 0.5, 0.5))
+const cubeBody = new CANNON.Body({ mass: 1 })
+cubeBody.addShape(cubeShape)
+cubeBody.position.x = cubeMesh.position.x
+cubeBody.position.y = cubeMesh.position.y
+cubeBody.position.z = cubeMesh.position.z
+world.addBody(cubeBody)
 
-  intersects = raycaster.intersectObjects(pickables, false)
+const sphereGeometry = new THREE.SphereGeometry()
+const sphereMesh = new THREE.Mesh(sphereGeometry, normalMaterial)
+sphereMesh.position.x = -1
+sphereMesh.position.y = 3
+sphereMesh.castShadow = true
+scene.add(sphereMesh)
+const sphereShape = new CANNON.Sphere(1)
+const sphereBody = new CANNON.Body({ mass: 1 })
+sphereBody.addShape(sphereShape)
+sphereBody.position.x = sphereMesh.position.x
+sphereBody.position.y = sphereMesh.position.y
+sphereBody.position.z = sphereMesh.position.z
+world.addBody(sphereBody)
 
-  // toggles `clicked` property for only the Pickable closest to the camera
-  intersects.length && ((intersects[0].object as Pickable).clicked = !(intersects[0].object as Pickable).clicked)
+const icosahedronGeometry = new THREE.IcosahedronGeometry(1, 0)
+const icosahedronMesh = new THREE.Mesh(icosahedronGeometry, normalMaterial)
+icosahedronMesh.position.x = 1
+icosahedronMesh.position.y = 3
+icosahedronMesh.castShadow = true
+scene.add(icosahedronMesh)
+let position = (icosahedronMesh.geometry.attributes.position as THREE.BufferAttribute).array
+const icosahedronPoints: CANNON.Vec3[] = []
+for (let i = 0; i < position.length; i += 3) {
+    icosahedronPoints.push(new CANNON.Vec3(position[i], position[i + 1], position[i + 2]))
+}
+const icosahedronFaces: number[][] = []
+for (let i = 0; i < position.length / 3; i += 3) {
+    icosahedronFaces.push([i, i + 1, i + 2])
+}
+const icosahedronShape = new CANNON.ConvexPolyhedron({
+    vertices: icosahedronPoints,
+    faces: icosahedronFaces,
 })
+const icosahedronBody = new CANNON.Body({ mass: 1 })
+icosahedronBody.addShape(icosahedronShape)
+icosahedronBody.position.x = icosahedronMesh.position.x
+icosahedronBody.position.y = icosahedronMesh.position.y
+icosahedronBody.position.z = icosahedronMesh.position.z
+world.addBody(icosahedronBody)
 
-renderer.domElement.addEventListener('mousemove', (e) => {
-  mouse.set(
-    (e.clientX / renderer.domElement.clientWidth) * 2 - 1,
-    -(e.clientY / renderer.domElement.clientHeight) * 2 + 1
-  )
+const torusKnotGeometry = new THREE.TorusKnotGeometry()
+const torusKnotMesh = new THREE.Mesh(torusKnotGeometry, normalMaterial)
+torusKnotMesh.position.x = 4
+torusKnotMesh.position.y = 3
+torusKnotMesh.castShadow = true
+scene.add(torusKnotMesh)
+position = (torusKnotMesh.geometry.attributes.position as THREE.BufferAttribute).array
+const torusKnotPoints: CANNON.Vec3[] = []
+for (let i = 0; i < position.length; i += 3) {
+    torusKnotPoints.push(new CANNON.Vec3(position[i], position[i + 1], position[i + 2]));
+}
+const torusKnotFaces: number[][] = []
+for (let i = 0; i < position.length / 3; i += 3) {
+    torusKnotFaces.push([i, i + 1, i + 2])
+}
+const torusKnotTrimesh = CreateTrimesh(torusKnotMesh.geometry)
+const torusKnotBody = new CANNON.Body({ mass: 1 })
+torusKnotBody.addShape(torusKnotTrimesh)
+torusKnotBody.position.x = torusKnotMesh.position.x
+torusKnotBody.position.y = torusKnotMesh.position.y
+torusKnotBody.position.z = torusKnotMesh.position.z
+world.addBody(torusKnotBody)
 
-  raycaster.setFromCamera(mouse, camera)
+function CreateTrimesh(geometry: THREE.BufferGeometry) {
+    const vertices = (geometry.attributes.position as THREE.BufferAttribute).array
+    const indices = Object.keys(vertices).map(Number)
+    return new CANNON.Trimesh(vertices as unknown as number[], indices)
+}
 
-  intersects = raycaster.intersectObjects(pickables, false)
+const planeGeometry = new THREE.PlaneGeometry(25, 25)
+const planeMesh = new THREE.Mesh(planeGeometry, phongMaterial)
+planeMesh.rotateX(-Math.PI / 2)
+planeMesh.receiveShadow = true
+scene.add(planeMesh)
+const planeShape = new CANNON.Plane()
+const planeBody = new CANNON.Body({ mass: 0 })
+planeBody.addShape(planeShape)
+planeBody.quaternion.setFromAxisAngle(new CANNON.Vec3(1, 0, 0), -Math.PI / 2)
+world.addBody(planeBody)
 
-  pickables.forEach((p) => (p.hovered = false))
-
-  intersects.length && ((intersects[0].object as Pickable).hovered = true)
-})
-
-const cylinder = new Pickable(new CylinderGeometry(0.66, 0.66), new MeshStandardMaterial({ color: 0x888888 }), new Color(0x008800))
-scene.add(cylinder)
-pickables.push(cylinder)
-
-const cube = new Pickable(
-  new BoxGeometry(),
-  new MeshStandardMaterial({ color: 0x888888 }),
-  new Color(0xff2200)
-)
-cube.position.set(-2, 0, 0)
-scene.add(cube)
-pickables.push(cube)
-
-const pyramid = new Pickable(
-  new TetrahedronGeometry(),
-  new MeshStandardMaterial({ color: 0x888888 }),
-  new Color(0x0088ff)
-)
-pyramid.position.set(2, 0, 0)
-scene.add(pyramid)
-pickables.push(pyramid)
-
-const floor = new Mesh(new PlaneGeometry(20, 20), new MeshPhongMaterial())
-floor.rotateX(-Math.PI / 2)
-floor.position.y = -1.25
-floor.receiveShadow = true
-floor.material.aoMapIntensity = 0
-scene.add(floor)
+window.addEventListener('resize', onWindowResize, false)
+function onWindowResize() {
+  camera.aspect = window.innerWidth / window.innerHeight
+  camera.updateProjectionMatrix()
+  renderer.setSize(window.innerWidth, window.innerHeight)
+  render()
+}
 
 const stats = new Stats()
 document.body.appendChild(stats.dom)
 
-const clock = new Clock()
-let delta = 0
+const gui = new GUI()
+const physicsFolder = gui.addFolder('Physics')
+physicsFolder.add(world.gravity, 'x', -10.0, 10.0, 0.1)
+physicsFolder.add(world.gravity, 'y', -10.0, 10.0, 0.1)
+physicsFolder.add(world.gravity, 'z', -10.0, 10.0, 0.1)
+physicsFolder.open()
+
+const clock = new THREE.Clock()
+let delta
 
 function animate() {
   requestAnimationFrame(animate)
 
-  delta = clock.getDelta()
-
-  pickables.forEach((p) => {
-    p.update(delta)
-  })
-
   controls.update()
 
-  renderer.render(scene, camera)
+  delta = clock.getDelta()
+  delta = Math.min(clock.getDelta(), 0.1)
+  world.step(delta)
+
+  // Copy coordinates from Cannon to Three.js
+  cubeMesh.position.set(cubeBody.position.x, cubeBody.position.y, cubeBody.position.z)
+  cubeMesh.quaternion.set(
+      cubeBody.quaternion.x,
+      cubeBody.quaternion.y,
+      cubeBody.quaternion.z,
+      cubeBody.quaternion.w
+  )
+  sphereMesh.position.set(sphereBody.position.x, sphereBody.position.y, sphereBody.position.z)
+  sphereMesh.quaternion.set(
+      sphereBody.quaternion.x,
+      sphereBody.quaternion.y,
+      sphereBody.quaternion.z,
+      sphereBody.quaternion.w
+  )
+  icosahedronMesh.position.set(
+      icosahedronBody.position.x,
+      icosahedronBody.position.y,
+      icosahedronBody.position.z
+  )
+  icosahedronMesh.quaternion.set(
+      icosahedronBody.quaternion.x,
+      icosahedronBody.quaternion.y,
+      icosahedronBody.quaternion.z,
+      icosahedronBody.quaternion.w
+  )
+  torusKnotMesh.position.set(
+      torusKnotBody.position.x,
+      torusKnotBody.position.y,
+      torusKnotBody.position.z
+  )
+  torusKnotMesh.quaternion.set(
+      torusKnotBody.quaternion.x,
+      torusKnotBody.quaternion.y,
+      torusKnotBody.quaternion.z,
+      torusKnotBody.quaternion.w
+  )
+
+  render()
 
   stats.update()
+}
+
+function render() {
+  renderer.render(scene, camera)
 }
 
 animate()
