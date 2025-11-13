@@ -40,8 +40,6 @@ lensflare.addElement(new LensflareElement(textureFlare0, 1000, 0))
 light.add(lensflare)
 
 new GLTFLoader().load('models/suzanne_scene.glb', (gltf) => {
-  console.log(gltf)
-
   const suzanne = gltf.scene.getObjectByName('Suzanne') as THREE.Mesh
   suzanne.castShadow = true
 
