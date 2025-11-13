@@ -1,115 +1,182 @@
 import './style.css'
-import {
-  Mesh,
-  Color,
-  MeshStandardMaterial,
-  BufferGeometry,
-  Raycaster,
-  Scene,
-  SpotLight,
-  PerspectiveCamera,
-  WebGLRenderer,
-  VSMShadowMap,
-  BoxGeometry,
-  CylinderGeometry,
-  TetrahedronGeometry,
-  PlaneGeometry,
-  Vector2,
-  Clock,
-  MeshPhongMaterial,
-  Vector3,
-  MathUtils,
-} from 'three'
+import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js'
 import Stats from 'three/addons/libs/stats.module.js'
+import { GUI } from 'three/addons/libs/lil-gui.module.min.js'
+import RAPIER from '@dimforge/rapier3d-compat'
 
-function lerp(from: number, to: number, speed: number) {
-  const amount = (1 - speed) * from + speed * to
-  return Math.abs(from - to) < 0.001 ? to : amount
-}
+class RapierDebugRenderer {
+  mesh
+  world
+  enabled = true
 
-class Pickable extends Mesh {
-  hovered = false
-  clicked = false
-  colorTo: Color
-  defaultColor: Color
-  geometry: BufferGeometry
-  material: MeshStandardMaterial
-  v = new Vector3()
-
-  constructor(geometry: BufferGeometry, material: MeshStandardMaterial, colorTo: Color) {
-    super()
-    this.geometry = geometry
-    this.material = material
-    this.colorTo = colorTo
-    this.defaultColor = material.color.clone()
-    this.castShadow = true
+  constructor(scene: THREE.Scene, world: RAPIER.World) {
+    this.world = world
+    this.mesh = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffffff, vertexColors: true }))
+    this.mesh.frustumCulled = false
+    scene.add(this.mesh)
   }
 
-  update(delta: number) {
-    this.rotation.x += delta / 2
-    this.rotation.y += delta / 2
-
-    this.clicked ? (this.position.y = MathUtils.lerp(this.position.y, 1, delta * 5)) : (this.position.y = MathUtils.lerp(this.position.y, 0, delta * 5))
-
-    console.log(this.position.y)
-
-    this.clicked
-      ? (this.position.y = lerp(this.position.y, 1, delta * 5))
-      : (this.position.y = lerp(this.position.y, 0, delta * 5))
-
-    this.hovered
-      ? this.material.color.lerp(this.colorTo, delta * 10)
-      : this.material.color.lerp(this.defaultColor, delta * 10)
-
-    this.clicked
-      ? this.scale.set(
-          MathUtils.lerp(this.scale.x, 1.5, delta * 5),
-          MathUtils.lerp(this.scale.y, 1.5, delta * 5),
-          MathUtils.lerp(this.scale.z, 1.5, delta * 5)
-        )
-      : this.scale.set(
-          MathUtils.lerp(this.scale.x, 1.0, delta),
-          MathUtils.lerp(this.scale.y, 1.0, delta),
-          MathUtils.lerp(this.scale.z, 1.0, delta)
-        )
-
-    this.clicked
-      ? this.scale.set(
-          lerp(this.scale.x, 1.5, delta * 5),
-          lerp(this.scale.y, 1.5, delta * 5),
-          lerp(this.scale.z, 1.5, delta * 5)
-        )
-      : this.scale.set(
-          lerp(this.scale.x, 1.0, delta),
-          lerp(this.scale.y, 1.0, delta),
-          lerp(this.scale.z, 1.0, delta)
-        )
-
-    this.clicked ? this.v.set(1.5, 1.5, 1.5) : this.v.set(1.0, 1.0, 1.0)
-    this.scale.lerp(this.v, delta * 5)
+  update() {
+    if (this.enabled) {
+      const { vertices, colors } = this.world.debugRender()
+      this.mesh.geometry.setAttribute('position', new THREE.BufferAttribute(vertices, 3))
+      this.mesh.geometry.setAttribute('color', new THREE.BufferAttribute(colors, 4))
+      this.mesh.visible = true
+    } else {
+      this.mesh.visible = false
+    }
   }
 }
 
-const scene = new Scene()
+class Car {
+  dynamicBodies: [THREE.Object3D, RAPIER.RigidBody][] = []
 
-const spotLight = new SpotLight(0xffffff, 500)
-spotLight.position.set(5, 5, 5)
-spotLight.angle = 0.3
-spotLight.penumbra = 0.5
-spotLight.castShadow = true
-spotLight.shadow.radius = 20
-spotLight.shadow.blurSamples = 20
-spotLight.shadow.camera.far = 20
-scene.add(spotLight)
+  constructor() {
+    // now calling `loadCar` outside of constructor, since async await won't wait if called in a constructor.
+  }
 
-const camera = new PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100)
-camera.position.set(0, 2, 4)
+  async loadCar(scene: THREE.Scene, position: [number, number, number]) {
+    await new GLTFLoader().loadAsync('models/sedanSports.glb').then((gltf) => {
+      const carMesh = gltf.scene.getObjectByName('body') as THREE.Group
+      carMesh.position.set(0, 0, 0)
+      carMesh.traverse((o) => {
+        o.castShadow = true
+      })
 
-const renderer = new WebGLRenderer({ antialias: true })
+      const wheelBLMesh = gltf.scene.getObjectByName('wheel_backLeft') as THREE.Group
+      const wheelBRMesh = gltf.scene.getObjectByName('wheel_backRight') as THREE.Group
+      const wheelFLMesh = gltf.scene.getObjectByName('wheel_frontLeft') as THREE.Group
+      const wheelFRMesh = gltf.scene.getObjectByName('wheel_frontRight') as THREE.Group
+      wheelBLMesh.position.set(0, 0, 0)
+      wheelBRMesh.position.set(0, 0, 0)
+      wheelFLMesh.position.set(0, 0, 0)
+      wheelFRMesh.position.set(0, 0, 0)
+
+      //scene.add(gltf.scene)
+      scene.add(carMesh, wheelBLMesh, wheelBRMesh, wheelFLMesh, wheelFRMesh)
+
+      const carBody = world.createRigidBody(
+        RAPIER.RigidBodyDesc.dynamic()
+          .setTranslation(...position)
+          .setCanSleep(false)
+      )
+      const wheelBLBody = world.createRigidBody(
+        RAPIER.RigidBodyDesc.dynamic()
+          .setTranslation(-1 + position[0], 1 + position[1], 1 + position[2])
+          .setCanSleep(false)
+      )
+      const wheelBRBody = world.createRigidBody(
+        RAPIER.RigidBodyDesc.dynamic()
+          .setTranslation(1 + position[0], 1 + position[1], 1 + position[2])
+          .setCanSleep(false)
+      )
+      const wheelFLBody = world.createRigidBody(
+        RAPIER.RigidBodyDesc.dynamic()
+          .setTranslation(-1 + position[0], 1 + position[1], -1 + position[2])
+          .setCanSleep(false)
+      )
+      const wheelFRBody = world.createRigidBody(
+        RAPIER.RigidBodyDesc.dynamic()
+          .setTranslation(1 + position[0], 1 + position[1], -1 + position[2])
+          .setCanSleep(false)
+      )
+
+      // create a convexhull from all meshes in the carMesh group
+      const v = new THREE.Vector3()
+      let positions: number[] = []
+      carMesh.updateMatrixWorld(true) // ensure world matrix is up to date
+      carMesh.traverse((o) => {
+        if (o.type === 'Mesh') {
+          const positionAttribute = (o as THREE.Mesh).geometry.getAttribute('position')
+          for (let i = 0, l = positionAttribute.count; i < l; i++) {
+            v.fromBufferAttribute(positionAttribute, i)
+            v.applyMatrix4((o.parent as THREE.Object3D).matrixWorld)
+            positions.push(...v)
+          }
+        }
+      })
+
+      // create shapes for carBody and wheelBodies
+      const carShape = (RAPIER.ColliderDesc.convexHull(new Float32Array(positions)) as RAPIER.ColliderDesc).setMass(1).setRestitution(0.5)
+      const wheelBLShape = RAPIER.ColliderDesc.cylinder(0.1, 0.3)
+        .setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -Math.PI / 2))
+        .setTranslation(-0.2, 0, 0)
+        .setRestitution(0.5)
+      const wheelBRShape = RAPIER.ColliderDesc.cylinder(0.1, 0.3)
+        .setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2))
+        .setTranslation(0.2, 0, 0)
+        .setRestitution(0.5)
+      const wheelFLShape = RAPIER.ColliderDesc.cylinder(0.1, 0.3)
+        .setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2))
+        .setTranslation(-0.2, 0, 0)
+        .setRestitution(0.5)
+      const wheelFRShape = RAPIER.ColliderDesc.cylinder(0.1, 0.3)
+        .setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2))
+        .setTranslation(0.2, 0, 0)
+        .setRestitution(0.5)
+
+      // create world collider
+      world.createCollider(carShape, carBody)
+      world.createCollider(wheelBLShape, wheelBLBody)
+      world.createCollider(wheelBRShape, wheelBRBody)
+      world.createCollider(wheelFLShape, wheelFLBody)
+      world.createCollider(wheelFRShape, wheelFRBody)
+
+      // attach wheels to car using Rapier revolute joints
+      world.createImpulseJoint(RAPIER.JointData.revolute(new RAPIER.Vector3(-0.55, 0, 0.63), new RAPIER.Vector3(0, 0, 0), new RAPIER.Vector3(-1, 0, 0)), carBody, wheelBLBody, true)
+      world.createImpulseJoint(RAPIER.JointData.revolute(new RAPIER.Vector3(0.55, 0, 0.63), new RAPIER.Vector3(0, 0, 0), new RAPIER.Vector3(1, 0, 0)), carBody, wheelBRBody, true)
+      world.createImpulseJoint(RAPIER.JointData.revolute(new RAPIER.Vector3(-0.55, 0, -0.63), new RAPIER.Vector3(0, 0, 0), new RAPIER.Vector3(-1, 0, 0)), carBody, wheelFLBody, true)
+      world.createImpulseJoint(RAPIER.JointData.revolute(new RAPIER.Vector3(0.55, 0, -0.63), new RAPIER.Vector3(0, 0, 0), new RAPIER.Vector3(1, 0, 0)), carBody, wheelFRBody, true)
+
+      // update local dynamicBodies so mesh positions and quaternions are updated with the physics world info
+      this.dynamicBodies.push([carMesh, carBody])
+      this.dynamicBodies.push([wheelBLMesh, wheelBLBody])
+      this.dynamicBodies.push([wheelBRMesh, wheelBRBody])
+      this.dynamicBodies.push([wheelFLMesh, wheelFLBody])
+      this.dynamicBodies.push([wheelFRMesh, wheelFRBody])
+    })
+  }
+
+  update() {
+    for (let i = 0, n = this.dynamicBodies.length; i < n; i++) {
+      this.dynamicBodies[i][0].position.copy(this.dynamicBodies[i][1].translation())
+      this.dynamicBodies[i][0].quaternion.copy(this.dynamicBodies[i][1].rotation())
+    }
+  }
+}
+
+await RAPIER.init() // This line is only needed if using the compat version
+const gravity = new RAPIER.Vector3(0.0, -9.81, 0.0)
+const world = new RAPIER.World(gravity)
+const dynamicBodies: [THREE.Object3D, RAPIER.RigidBody][] = []
+
+const scene = new THREE.Scene()
+
+const rapierDebugRenderer = new RapierDebugRenderer(scene, world)
+
+const light1 = new THREE.SpotLight(undefined, Math.PI * 10)
+light1.position.set(2.5, 5, 5)
+light1.angle = Math.PI / 1.8
+light1.penumbra = 0.5
+light1.castShadow = true
+light1.shadow.blurSamples = 10
+light1.shadow.radius = 5
+scene.add(light1)
+
+const light2 = light1.clone()
+light2.position.set(-2.5, 5, 5)
+scene.add(light2)
+
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100)
+camera.position.set(0, 2, 5)
+
+const renderer = new THREE.WebGLRenderer({ antialias: true })
 renderer.setSize(window.innerWidth, window.innerHeight)
 renderer.shadowMap.enabled = true
-renderer.shadowMap.type = VSMShadowMap
+renderer.shadowMap.type = THREE.VSMShadowMap
 document.body.appendChild(renderer.domElement)
 
 window.addEventListener('resize', () => {
@@ -120,82 +187,136 @@ window.addEventListener('resize', () => {
 
 const controls = new OrbitControls(camera, renderer.domElement)
 controls.enableDamping = true
-controls.maxPolarAngle = Math.PI / 2 + Math.PI / 16 // ~ 100 degrees
+controls.target.y = 1
 
-const raycaster = new Raycaster()
-const pickables: Pickable[] = [] // used in the raycaster intersects methods
-let intersects
-const mouse = new Vector2()
+// Cuboid Collider
+const cubeMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshNormalMaterial())
+cubeMesh.castShadow = true
+scene.add(cubeMesh)
+const cubeBody = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(-5, 5, 0).setCanSleep(false))
+const cubeShape = RAPIER.ColliderDesc.cuboid(0.5, 0.5, 0.5).setMass(1).setRestitution(0.5)
+world.createCollider(cubeShape, cubeBody)
+dynamicBodies.push([cubeMesh, cubeBody])
 
-renderer.domElement.addEventListener('pointerdown', (e) => {
+// Ball Collider
+const sphereMesh = new THREE.Mesh(new THREE.SphereGeometry(), new THREE.MeshNormalMaterial())
+sphereMesh.castShadow = true
+scene.add(sphereMesh)
+const sphereBody = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(-2.5, 5, 0).setCanSleep(false))
+const sphereShape = RAPIER.ColliderDesc.ball(1).setMass(1).setRestitution(0.5)
+world.createCollider(sphereShape, sphereBody)
+dynamicBodies.push([sphereMesh, sphereBody])
+
+// Cylinder Collider
+const cylinderMesh = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 2, 16), new THREE.MeshNormalMaterial())
+cylinderMesh.castShadow = true
+scene.add(cylinderMesh)
+const cylinderBody = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 5, 0).setCanSleep(false))
+const cylinderShape = RAPIER.ColliderDesc.cylinder(1, 1).setMass(1).setRestitution(0.5)
+world.createCollider(cylinderShape, cylinderBody)
+dynamicBodies.push([cylinderMesh, cylinderBody])
+
+// ConvexHull Collider
+const icosahedronMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshNormalMaterial())
+icosahedronMesh.castShadow = true
+scene.add(icosahedronMesh)
+const icosahedronBody = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(2.5, 5, 0).setCanSleep(false))
+const points = new Float32Array(icosahedronMesh.geometry.attributes.position.array)
+const icosahedronShape = (RAPIER.ColliderDesc.convexHull(points) as RAPIER.ColliderDesc).setMass(1).setRestitution(0.5)
+world.createCollider(icosahedronShape, icosahedronBody)
+dynamicBodies.push([icosahedronMesh, icosahedronBody])
+
+// Trimesh Collider
+const torusKnotMesh = new THREE.Mesh(new THREE.TorusKnotGeometry(), new THREE.MeshNormalMaterial())
+torusKnotMesh.castShadow = true
+scene.add(torusKnotMesh)
+const torusKnotBody = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(5, 5, 0))
+const vertices = new Float32Array(torusKnotMesh.geometry.attributes.position.array)
+let indices = new Uint32Array((torusKnotMesh.geometry.index as THREE.BufferAttribute).array)
+const torusKnotShape = (RAPIER.ColliderDesc.trimesh(vertices, indices) as RAPIER.ColliderDesc).setMass(1).setRestitution(0.5)
+world.createCollider(torusKnotShape, torusKnotBody)
+dynamicBodies.push([torusKnotMesh, torusKnotBody])
+
+// the floor (using a cuboid)
+const floorMesh = new THREE.Mesh(new THREE.BoxGeometry(50, 1, 50), new THREE.MeshPhongMaterial())
+floorMesh.receiveShadow = true
+floorMesh.position.y = -1
+scene.add(floorMesh)
+const floorBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -1, 0))
+const floorShape = RAPIER.ColliderDesc.cuboid(25, 0.5, 25)
+world.createCollider(floorShape, floorBody)
+
+// creating a shape from a loaded geometry. (Using OBJLoader)
+new OBJLoader().loadAsync('models/suzanne.obj').then((object) => {
+  //console.log(object)
+  scene.add(object)
+  const suzanneMesh = object.getObjectByName('Suzanne') as THREE.Mesh
+  suzanneMesh.material = new THREE.MeshNormalMaterial()
+  suzanneMesh.castShadow = true
+
+  const suzanneBody = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(-1, 10, 0).setCanSleep(false))
+  const points = new Float32Array(suzanneMesh.geometry.attributes.position.array)
+  const suzanneShape = (RAPIER.ColliderDesc.convexHull(points) as RAPIER.ColliderDesc).setMass(1).setRestitution(0.5)
+  world.createCollider(suzanneShape, suzanneBody)
+  dynamicBodies.push([suzanneMesh, suzanneBody])
+})
+
+const car = new Car()
+await car.loadCar(scene, [0, 2, 0]) // now calling `loadCar` outside of constructor, since async await won't wait if called in a constructor
+
+// const car2 = new Car()
+// await car2.loadCar(scene, [-2, 2, 0])
+
+const raycaster = new THREE.Raycaster()
+const mouse = new THREE.Vector2()
+
+renderer.domElement.addEventListener('click', (e) => {
   mouse.set((e.clientX / renderer.domElement.clientWidth) * 2 - 1, -(e.clientY / renderer.domElement.clientHeight) * 2 + 1)
 
   raycaster.setFromCamera(mouse, camera)
 
-  intersects = raycaster.intersectObjects(pickables, false)
-
-  // toggles `clicked` property for only the Pickable closest to the camera
-  intersects.length && ((intersects[0].object as Pickable).clicked = !(intersects[0].object as Pickable).clicked)
-})
-
-renderer.domElement.addEventListener('mousemove', (e) => {
-  mouse.set(
-    (e.clientX / renderer.domElement.clientWidth) * 2 - 1,
-    -(e.clientY / renderer.domElement.clientHeight) * 2 + 1
+  const intersects = raycaster.intersectObjects(
+    dynamicBodies.flatMap((a) => a[0]),
+    false
   )
 
-  raycaster.setFromCamera(mouse, camera)
-
-  intersects = raycaster.intersectObjects(pickables, false)
-
-  pickables.forEach((p) => (p.hovered = false))
-
-  intersects.length && ((intersects[0].object as Pickable).hovered = true)
+  if (intersects.length) {
+    dynamicBodies.forEach((b) => {
+      b[0] === intersects[0].object && b[1].applyImpulse(new RAPIER.Vector3(0, 10, 0), true)
+    })
+  }
 })
-
-const cylinder = new Pickable(new CylinderGeometry(0.66, 0.66), new MeshStandardMaterial({ color: 0x888888 }), new Color(0x008800))
-scene.add(cylinder)
-pickables.push(cylinder)
-
-const cube = new Pickable(
-  new BoxGeometry(),
-  new MeshStandardMaterial({ color: 0x888888 }),
-  new Color(0xff2200)
-)
-cube.position.set(-2, 0, 0)
-scene.add(cube)
-pickables.push(cube)
-
-const pyramid = new Pickable(
-  new TetrahedronGeometry(),
-  new MeshStandardMaterial({ color: 0x888888 }),
-  new Color(0x0088ff)
-)
-pyramid.position.set(2, 0, 0)
-scene.add(pyramid)
-pickables.push(pyramid)
-
-const floor = new Mesh(new PlaneGeometry(20, 20), new MeshPhongMaterial())
-floor.rotateX(-Math.PI / 2)
-floor.position.y = -1.25
-floor.receiveShadow = true
-floor.material.aoMapIntensity = 0
-scene.add(floor)
 
 const stats = new Stats()
 document.body.appendChild(stats.dom)
 
-const clock = new Clock()
-let delta = 0
+const gui = new GUI()
+gui.add(rapierDebugRenderer, 'enabled').name('Rapier Degug Renderer')
+
+const physicsFolder = gui.addFolder('Physics')
+physicsFolder.add(world.gravity, 'x', -10.0, 10.0, 0.1)
+physicsFolder.add(world.gravity, 'y', -10.0, 10.0, 0.1)
+physicsFolder.add(world.gravity, 'z', -10.0, 10.0, 0.1)
+
+const clock = new THREE.Clock()
+let delta
 
 function animate() {
   requestAnimationFrame(animate)
 
   delta = clock.getDelta()
+  world.timestep = Math.min(delta, 0.1)
+  world.step()
 
-  pickables.forEach((p) => {
-    p.update(delta)
-  })
+  for (let i = 0, n = dynamicBodies.length; i < n; i++) {
+    dynamicBodies[i][0].position.copy(dynamicBodies[i][1].translation())
+    dynamicBodies[i][0].quaternion.copy(dynamicBodies[i][1].rotation())
+  }
+
+  car.update()
+  //car2.update()
+
+  rapierDebugRenderer.update()
 
   controls.update()
 
