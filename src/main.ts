@@ -13,8 +13,15 @@ const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerH
 camera.position.set(-1, 4, 2.5)
 
 const renderer = new THREE.WebGLRenderer({ antialias: true })
+renderer.shadowMap.type = THREE.PCFShadowMap // default
+// renderer.shadowMap.type = THREE.PCFSoftShadowMap
+// renderer.shadowMap.type = THREE.BasicShadowMap
+// renderer.shadowMap.type = THREE.VSMShadowMap
+
+renderer.shadowMap.enabled = true
 renderer.setSize(window.innerWidth, window.innerHeight)
 document.body.appendChild(renderer.domElement)
+
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight
@@ -27,9 +34,11 @@ controls.enableDamping = true
 
 const plane = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), new THREE.MeshStandardMaterial())
 plane.rotation.x = -Math.PI / 2
+plane.receiveShadow = true
+plane.castShadow = true
 scene.add(plane)
 
-const data = { color: 0x00ff00, lightColor: 0xffffff }
+const data = { color: 0x00ff00, lightColor: 0xffffff, shadowMapSizeWidth: 512, shadowMapSizeHeight: 512 }
 
 const geometry = new THREE.IcosahedronGeometry(1, 1)
 
@@ -44,6 +53,11 @@ meshes[0].position.set(-3, 1, 0)
 meshes[1].position.set(-1, 1, 0)
 meshes[2].position.set(1, 1, 0)
 meshes[3].position.set(3, 1, 0)
+
+meshes.map((m) => {
+  m.receiveShadow = true,
+  m.castShadow = true
+})
 
 scene.add(...meshes)
 
@@ -68,6 +82,11 @@ ambientLightFolder.add(ambientLight, 'intensity', 0, Math.PI)
 
 const directionalLight = new THREE.DirectionalLight(data.lightColor, Math.PI)
 directionalLight.position.set(1, 1, 1)
+directionalLight.castShadow = true
+directionalLight.shadow.camera.near = 0
+directionalLight.shadow.camera.far = 10
+directionalLight.shadow.mapSize.width = data.shadowMapSizeWidth
+directionalLight.shadow.mapSize.height = data.shadowMapSizeHeight
 scene.add(directionalLight)
 
 const directionalLightHelper = new THREE.DirectionalLightHelper(directionalLight)
@@ -101,6 +120,7 @@ directionalLightFolderControls.close()
 const pointLight = new THREE.PointLight(data.lightColor, Math.PI)
 pointLight.position.set(2, 0, 0)
 pointLight.visible = false
+pointLight.castShadow = true
 scene.add(pointLight)
 
 const pointLightHelper = new THREE.PointLightHelper(pointLight)
@@ -135,6 +155,7 @@ const spotLight = new THREE.SpotLight(data.lightColor, Math.PI)
 spotLight.position.set(3, 2.5, 1)
 spotLight.visible = false
 //spotLight.target.position.set(5, 0, -5)
+spotLight.castShadow = true
 scene.add(spotLight)
 
 const spotLightHelper = new THREE.SpotLightHelper(spotLight)
